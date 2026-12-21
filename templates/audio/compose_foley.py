@@ -9,6 +9,8 @@ Supported event arrays in events.json:
   - releases: Force Touch trackpad release
   - keys:     Backspace / Return / primary keycap press
   - undos:    Lighter scissor-switch chord (e.g. Cmd+Z)
+  - taps:     iPhone glass finger tap (mobile mode)
+  - swipes:   Soft finger-on-glass slide transient (mobile mode)
   - lands:    Crisp single Taptic alignment tap (counter tick / spring settle)
 
 Usage:
@@ -77,6 +79,26 @@ def synth_undo_key(rng: np.random.Generator, amp: float = 0.38) -> np.ndarray:
     return (body + cap + noise) * env * amp
 
 
+def synth_glass_tap(rng: np.random.Generator, amp: float = 0.44) -> np.ndarray:
+    """Short intimate fingertip tap on iPhone glass."""
+    n = int(0.022 * SR)
+    t = np.arange(n, dtype=np.float64) / SR
+    body = np.sin(2 * math.pi * 240.0 * t * np.exp(-t * 35.0)) * np.exp(-t * 220.0) * 0.65
+    glass = np.sin(2 * math.pi * 2400.0 * t) * np.exp(-t * 540.0) * 0.32
+    noise = soft_lp(rng.standard_normal(n), 3600.0) * np.exp(-t * 480.0) * 0.18
+    env = np.minimum(1.0, t / 0.00035)
+    return (body + glass + noise) * env * amp
+
+
+def synth_glass_swipe(rng: np.random.Generator, amp: float = 0.18) -> np.ndarray:
+    """Whisper-soft fingertip glide across OLED glass."""
+    n = int(0.110 * SR)
+    t = np.arange(n, dtype=np.float64) / SR
+    env = np.sin(math.pi * (t / 0.110)) ** 1.4
+    brush = soft_lp(rng.standard_normal(n), 2200.0) - soft_lp(rng.standard_normal(n), 600.0)
+    return brush * env * amp
+
+
 def synth_taptic_land(amp: float = 0.30) -> np.ndarray:
     n = int(0.018 * SR)
     t = np.arange(n, dtype=np.float64) / SR
@@ -124,6 +146,10 @@ def main():
         add_stereo(buf, synth_key(rng), int(f), 0.0)
     for f in d.get("undos", []):
         add_stereo(buf, synth_undo_key(rng), int(f), 0.0)
+    for f in d.get("taps", []):
+        add_stereo(buf, synth_glass_tap(rng), int(f), 0.0)
+    for f in d.get("swipes", []):
+        add_stereo(buf, synth_glass_swipe(rng), int(f), 0.0)
     for f in d.get("lands", []):
         add_stereo(buf, synth_taptic_land(), int(f), 0.0)
 

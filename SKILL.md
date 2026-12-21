@@ -1,15 +1,16 @@
 ---
 name: design-eng-video
 description: >-
-  Turn any real web or desktop app into studio-grade 60fps product shots for X
-  without After Effects, cameras, or fake device mockups. Supports four modes:
-  (1) Macro Camera Focus (WebGL2 48-tap bokeh DOF, rack focus, RGB subpixels,
-  sunlit gobo light), (2) Spring Zoom (native Swift CoreGraphics 2K compositor
-  with critically-damped Screen Studio zoom & cursor shutter blur), (3) Isolated
-  Component Loop (4x Retina on pure white/black with verified 0-pixel cyclical
-  seams), and (4) Close-Mic Hardware Foley (Force Touch clicks, scissor keys,
-  Taptic taps locked to frame events). Use when making a launch video, feature
-  demo, micro-interaction loop, or design-engineering showcase.
+  Turn any real web, macOS, or iOS app into studio-grade 60fps product shots for X
+  without After Effects or cameras. Supports five modes: (1) Macro Camera Focus
+  (WebGL2 48-tap bokeh DOF, rack focus, RGB subpixels, sunlit gobo light),
+  (2) Spring Zoom (native Swift CoreGraphics 2K compositor with critically-damped
+  Screen Studio zoom & cursor shutter blur), (3) Mobile iPhone & Touch Gestures
+  (titanium iPhone hardware frame, vertical pan/zoom camera, frosted touch pucks
+  for tap, swipe/drag, hold, and pinch-to-zoom), (4) Isolated Component Loop (4x
+  Retina on pure white/black with verified 0-pixel cyclical seams), and (5) Hardware
+  Foley (Force Touch clicks, scissor keys, glass taps, swipes, Taptic ticks). Use
+  when making a launch video, mobile interaction demo, or design-engineering showcase.
 ---
 
 # Design Engineering Video
@@ -22,18 +23,19 @@ Pick **one** mode per short X clip (4–14 s), or combine modes for a launch fil
 
 | Mode | Best For | Renderer & Resolution | Template |
 | :--- | :--- | :--- | :--- |
-| **`cinema`** | Launch films, macro "camera pointed at a Mac display" shots, rack-focus pulls, sunlit glass contrast | WebGL2 Three.js (`1920×1080`, 48-tap bokeh DOF, RGB subpixels, halation) | `templates/cinema/` |
-| **`zoom`** | Feature walkthroughs, Screen Studio-style auto-zoom demos without Screen Studio | Native Swift CoreGraphics (`2560×1440`, critically-damped spring zoom + cursor motion blur, ~4 s render) | `templates/zoom/` |
-| **`isolated`** | Single-component craft loops on pure `#FFFFFF` or `#000000` (Benji Taylor style) | Native Swift CoreGraphics (`2560×1440` at native 4× Retina, 0-pixel cyclical seam) | `templates/isolated/` |
-| **`audio`** | Quiet tactile hardware audio for any mode above | Procedural Python synth (Force Touch press/release, scissor keys, Taptic taps, `-15 dBFS`) | `templates/audio/` |
+| **`cinema`** | Launch films, macro "camera pointed at a display" shots, rack-focus pulls, sunlit glass contrast | WebGL2 Three.js (`1920×1080`, 48-tap bokeh DOF, RGB subpixels, halation) | `templates/cinema/` |
+| **`zoom`** | Desktop feature walkthroughs, Screen Studio-style auto-zoom demos | Native Swift CoreGraphics (`2560×1440`, critically-damped spring zoom + cursor motion blur, ~4 s render) | `templates/zoom/` |
+| **`mobile`** | iOS app flows, swipe actions, bottom sheets, pinch-to-zoom, and touch micro-interactions (Family / Benji style) | Native Swift CoreGraphics (`2560×1440`, titanium iPhone frame, spring pan/zoom camera, multi-touch tap/drag/hold/pinch pucks) | `templates/mobile/` |
+| **`isolated`** | Single-component craft loops on pure `#FFFFFF` or `#000000` | Native Swift CoreGraphics (`2560×1440` at native 4× Retina, 0-pixel cyclical seam) | `templates/isolated/` |
+| **`audio`** | Quiet tactile hardware audio for any mode above | Procedural Python synth (Force Touch, scissor keys, glass taps, swipes, Taptic ticks, `-15 dBFS`) | `templates/audio/` |
 
-## Non-Negotiable Craft Rules
+## Non-Negotiable Craft & Anti-Slop Rules
 
-1. **Real UI, clean fictional data:** Always capture the real app at 2×–4× Retina against an isolated demo state. Never rebuild your app in fake HTML mockups and never leak real user data, paths, or notifications.
-2. **No hardware bezels, no HUD clutter:** Do not wrap UI in 3D MacBook lids, floating keycap pills, glowing SaaS badges, or monospace eyebrows. Let the real UI and motion carry the frame.
-3. **Oversample when zooming:** If zooming to `1.5×`, capture source frames at **3× Retina** (or `4×` for isolated components) so typography stays `>= 1:1` native crisp at peak zoom.
-4. **Hook in the first 0.5 seconds:** Start at the visual payoff — not 2 seconds of idle cursor travel. For loops, prefer a true state-machine cycle (`0` pixels difference between frame `0` and the last frame, e.g. action → `⌘Z` → re-select) over a visible crossfade.
-5. **Visual QA is mandatory:** Never hand off an MP4 without inspecting a 3×3 or 4×3 contact sheet extracted directly from the encoded video (`scripts/qa_sheet.py`).
+1. **Real UI, clean fictional data:** Always capture the real app at 2×–4× Retina against an isolated demo state. Never leak real user data, paths, or notifications, and never build generic SaaS dashboard slop (`Deployments 4`, pulsing `Live` badges, purple aurora gradients, card inception).
+2. **Zero HUD clutter on video frames:** Never stamp mode labels, monospace eyebrows, keycap pills, or floating callouts over your video. Let the UI and motion speak cleanly on their own.
+3. **Oversample when zooming:** Capture at `3×` Retina for `zoom` and `mobile` (`393×852` → `1179×2556`) and `4×` for `isolated` so typography stays `>= 1:1` native crisp at peak zoom.
+4. **Motivated camera & gesture physics:** Every camera pan (e.g. sliding down an iPhone from top-half swipe to bottom-half sheet confirmation) and every touch puck (`tap`, `drag`, `hold`, `pinch`) must track the actual UI interaction 1:1.
+5. **Hook in the first 0.5 seconds + visual QA:** Start right on the signature motion (no black fade-in on frame 0), prefer true `0`-pixel cyclical loops, and always inspect the contact sheet (`scripts/qa_sheet.py`) before handoff.
 
 ## Prerequisites (macOS)
 
@@ -88,7 +90,23 @@ swiftc -O templates/zoom/composite_zoom.swift -o ./work/composite_zoom -framewor
   ./work/out-zoom.mp4
 ```
 
-#### Mode C — Isolated Component Loop (`isolated`)
+#### Mode C — Mobile iPhone & Multi-Touch Gestures (`mobile`)
+Capture your mobile UI at `3×` Retina (`393×852` logical → `1179×2556` physical) and describe your camera pan (`cam_keyframes`) and touch path (`touches` with `kind`: `"tap"`, `"drag"`, `"hold"`, or `"pinch"` with `x2`/`y2`) in `events.json` (see `templates/mobile/events.example.json`):
+```sh
+python3 templates/audio/compose_foley.py ./work/events.json ./work/audio.wav
+swiftc -O templates/mobile/composite_mobile.swift -o ./work/composite_mobile -framework Cocoa -framework CoreGraphics
+./work/composite_mobile ./work/frames ./work/events.json | ffmpeg -y \
+  -f rawvideo -pix_fmt bgra -s 2560x1440 -r 60 -i pipe:0 \
+  -i ./work/audio.wav \
+  -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p \
+  -profile:v high -level:v 5.1 \
+  -color_primaries bt709 -color_trc bt709 -colorspace bt709 \
+  -c:a aac -b:a 192k -ar 48000 -ac 2 \
+  -movflags +faststart \
+  ./work/out-mobile.mp4
+```
+
+#### Mode D — Isolated Component Loop (`isolated`)
 Render your isolated component at native `4×` Retina (`640×360` logical → `2560×1440` physical) on pure `#FFFFFF` or `#000000` with zero chrome, then composite with exact cursor press physics:
 ```sh
 python3 templates/audio/compose_foley.py ./work/events.json ./work/audio.wav

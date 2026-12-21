@@ -1,0 +1,20 @@
+{
+  "w": 393.0,
+  "h": 852.0,
+  "total": 240,
+  "backdrop": "light",
+  "device": "iphone",
+  "dynamic_island": true,
+  "loop_fade": 0,
+  "cam_keyframes": [
+    { "frame": 0,   "scale": 1.42, "pan_y": -320.0, "omega": 5.5 },
+    { "frame": 110, "scale": 1.42, "pan_y":  320.0, "omega": 5.2 },
+    { "frame": 200, "scale": 1.00, "pan_y":    0.0, "omega": 5.8 }
+  ],
+  "taps": [126, 178],
+  "swipes": [24],
+  "lands": [182],
+  "touches": [
+    { "x": 196.0, "y": 240.0, "down": 0, "kind": "drag" }
+  ]
+}

@@ -6,12 +6,13 @@ An open-source Agent Skill for turning real web or desktop apps into studio-grad
 
 Works with **Claude Code**, **Codex**, **Cursor**, **Antigravity**, and any tool supporting the Agent Skills (`SKILL.md`) format.
 
-## Four Shot Modes
+## Five Shot Modes
 
 1. **Macro Camera Focus (`cinema`)** — Three.js WebGL2 48-tap golden-angle optical bokeh DOF, rack-focus pulls, macro RGB subpixel phosphor reveal, halation, sunlit gobo light, and 35mm grain. Makes a flat capture look filmed on a 50mm prime pointed at a real display.
 2. **Spring Zoom (`zoom`)** — Native Swift CoreGraphics 2K (`2560×1440`) 60 fps compositor with critically-damped Screen Studio-style auto-zoom, velocity-coupled cursor shutter blur, spring click compression, and subpixel-aligned macOS traffic lights. Renders 300 frames in ~4 seconds.
-3. **Isolated Component Loop (`isolated`)** — Native 4× Retina floating component on pure `#FFFFFF` or `#000000`, zero window chrome, zero captions, with automated `0`-pixel-diff cyclical seam checks.
-4. **Hardware Foley (`audio`)** — Procedural close-mic MacBook audio (Force Touch clicks/releases, scissor keystrokes, Backspace, `⌘Z`, Taptic counter ticks) synced to exact frame timestamps at `-15 dBFS` peak.
+3. **Mobile iPhone & Touch Gestures (`mobile`)** — Machined titanium iPhone 16 Pro frame (or frameless card) on a clean gallery surface, critically-damped vertical camera pan/zoom along the phone, and frosted multi-touch indicators for **tap**, **swipe/drag**, **hold**, and **pinch-to-zoom**.
+4. **Isolated Component Loop (`isolated`)** — Native 4× Retina floating component on pure `#FFFFFF` or `#000000`, zero window chrome, zero captions, with automated `0`-pixel-diff cyclical seam checks.
+5. **Hardware Foley (`audio`)** — Procedural close-mic MacBook & iPhone audio (Force Touch clicks/releases, scissor keystrokes, Backspace, `⌘Z`, glass taps, finger swipes, Taptic ticks) synced to exact frame timestamps at `-15 dBFS` peak.
 
 ## Install
 
@@ -75,8 +76,9 @@ design-eng-video/
 └── templates/
     ├── cinema/                          # WebGL2 48-tap bokeh DOF studio + chunked Chrome renderer
     ├── zoom/                            # Native Swift 2K spring-zoom + cursor blur compositor
+    ├── mobile/                          # Native Swift 2K iPhone hardware + tap/drag/hold/pinch compositor
     ├── isolated/                        # Native Swift 4x pure-white/black cyclical loop compositor
-    └── audio/                           # Procedural close-mic MacBook hardware foley synth
+    └── audio/                           # Procedural close-mic MacBook & iPhone foley synth
 ```
 
 ## License
