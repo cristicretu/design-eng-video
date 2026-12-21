@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1920, initial-scale=1" />
+<title>Cinema Launch Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1920px; height: 1080px; overflow: hidden;
+    background: #040406;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #gl { position: fixed; inset: 0; width: 1920px; height: 1080px; display: block; }
+  #silence-word {
+    position: fixed; inset: 0; z-index: 4; pointer-events: none;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 34px; font-weight: 400; letter-spacing: -0.025em;
+    color: rgba(240, 238, 245, 0.90);
+    opacity: 0;
+  }
+  #endcard {
+    position: fixed; inset: 0; z-index: 5; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    opacity: 0;
+  }
+  #end-mark {
+    width: 100px; height: 100px; margin-bottom: 24px;
+    filter: drop-shadow(0 0 38px rgba(246, 205, 178, 0.36));
+  }
+  #end-title {
+    font-size: 70px; font-weight: 500; letter-spacing: -0.04em; line-height: 1;
+    color: #F6F4F2; opacity: 0; transform: translateY(10px);
+  }
+  #end-sub {
+    margin-top: 15px; font-size: 21px; font-weight: 400; letter-spacing: 0.015em;
+    color: rgba(226, 214, 208, 0.64); opacity: 0; transform: translateY(8px);
+  }
+</style>
+</head>
+<body>
+<canvas id="gl" width="1920" height="1080"></canvas>
+
+<!-- Replace with your quiet closing pause line & brand mark -->
+<div id="silence-word">Leave it running.</div>
+
+<div id="endcard">
+  <svg id="end-mark" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#FFFFFF" />
+        <stop offset="65%" stop-color="#F1E6E2" />
+        <stop offset="100%" stop-color="#F6CDB2" />
+      </linearGradient>
+    </defs>
+    <!-- Replace path with your own brand mark SVG path; adjust stroke-dasharray to path length -->
+    <circle id="end-stroke" cx="60" cy="60" r="42" fill="none" stroke="url(#brand-grad)"
+      stroke-linecap="round" stroke-width="10" stroke-dasharray="280" stroke-dashoffset="280" />
+  </svg>
+  <div id="end-title">Your App</div>
+  <div id="end-sub">yourapp.dev</div>
+</div>
+
+<script type="module">
+// Expects `npm install three` in the same directory as studio.html (served by render.mjs)
+import * as THREE from '/node_modules/three/build/three.module.js';
+
+// ── Project Configuration (keep BPM/BAR in sync with compose_score.py!) ──────
+const W = 1920, H = 1080, FPS = 60;
+const BPM = 147.0;
+const BEAT = 60.0 / BPM;       // 0.408163s
+const BAR  = BEAT * 4.0;       // 1.632653s
+const SIXTEENTH = BEAT / 4.0;  // 0.102041s
+const STROKE_LEN = 280;        // Match #end-stroke stroke-dasharray
+
+// Match the aspect ratio of your real 2x Retina UI captures (e.g. 16:10 -> 1.6)
+const CAPTURE_ASPECT = 1.6;
+const PLANE_W = 4.0;
+const PLANE_H = PLANE_W / CAPTURE_ASPECT;
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (x) => { const t = clamp(x); return t * t * (3 - 2 * t); };
+const easeOutCubic = (x) => 1 - Math.pow(1 - clamp(x), 3);
+const easeOutExpo = (x) => clamp(x) >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(x));
+const easeInOutCubic = (x) => { const t = clamp(x); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const range = (t, a, b) => clamp((t - a) / Math.max(1e-5, b - a));
+const pad4 = (n) => String(Math.max(0, Math.floor(n))).padStart(4, '0');
+
+function beatHit(t, targetT, decay = 9.0) {
+  if (t < targetT) return 0;
+  return Math.exp(-(t - targetT) * decay);
+}
+
+// ── WebGL2 Renderer & Offscreen HDR + Float Depth Target ─────────────────────
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({
+  canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true,
+});
+renderer.setSize(W, H, false);
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+
+const depthTex = new THREE.DepthTexture(W, H);
+depthTex.type = THREE.FloatType;
+
+const sceneRT = new THREE.WebGLRenderTarget(W, H, {
+  minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+  format: THREE.RGBAFormat, type: THREE.HalfFloatType,
+  depthBuffer: true, depthTexture: depthTex,
+});
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x030305);
+
+const NEAR = 0.04, FAR = 28.0;
+const camera = new THREE.PerspectiveCamera(32, W / H, NEAR, FAR);
+
+// ── 1. Infinite Matte Architectural Surface (Dark Obsidian <-> Sunlit Stone) ─
+const surfaceMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uKeyPos: { value: new THREE.Vector3(-0.7, 2.8, 0.7) },
+    uLightBoost: { value: 1.0 },
+    uWindowAlpha: { value: 1.0 },
+    uDaylight: { value: 0.0 },
+    uTime: { value: 0.0 },
+  },
+  vertexShader: `
+    varying vec3 vWorldPos;
+    void main() { vec4 wp = modelMatrix * vec4(position, 1.0); vWorldPos = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }
+  `,
+  fragmentShader: `
+    uniform vec3 uKeyPos; uniform float uLightBoost; uniform float uWindowAlpha; uniform float uDaylight; uniform float uTime;
+    varying vec3 vWorldPos;
+    float sdBox(vec2 p, vec2 b) { vec2 d = abs(p) - b; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+    void main() {
+      vec3 toLight = uKeyPos - vWorldPos;
+      float d2 = dot(toLight, toLight);
+      float key = (1.6 / (1.0 + d2 * 0.16)) * uLightBoost;
+
+      vec3 darkBase = vec3(0.011, 0.0115, 0.015) * (0.45 + key * 0.92);
+      vec3 lightBase = vec3(0.76, 0.74, 0.70) * (0.68 + key * 0.34);
+      // Soft architectural window-blind gobo shadow during Light Mode shot
+      float gobo = vWorldPos.x * 1.15 + vWorldPos.z * 0.85 - uTime * 0.12;
+      float sunBeam = smoothstep(-0.35, 0.45, sin(gobo * 2.2));
+      lightBase *= mix(0.76, 1.06, sunBeam);
+
+      vec3 col = mix(darkBase, lightBase, uDaylight);
+
+      // Soft physical contact shadow under the floating display plane
+      float dWin = sdBox(vWorldPos.xz, vec2(${(PLANE_W * 0.5).toFixed(3)}, ${(PLANE_H * 0.5).toFixed(3)}));
+      float shadow = exp(-max(0.0, dWin) * mix(5.5, 4.2, uDaylight)) * uWindowAlpha;
+      col *= (1.0 - shadow * mix(0.62, 0.44, uDaylight));
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+});
+const tablePlane = new THREE.Mesh(new THREE.PlaneGeometry(38, 38), surfaceMat);
+tablePlane.rotation.x = -Math.PI / 2;
+scene.add(tablePlane);
+
+// ── 2. Flat 2x Retina UI Display Plane (NO fake hardware bezels!) ────────────
+const appTex = new THREE.Texture();
+appTex.colorSpace = THREE.LinearSRGBColorSpace;
+appTex.minFilter = THREE.LinearFilter; appTex.magFilter = THREE.LinearFilter; appTex.generateMipmaps = false;
+
+const displayMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uTex: { value: appTex },
+    uSubpixelStrength: { value: 0.0 },
+    uSubpixelGrid: { value: new THREE.Vector2(920.0, 575.0) },
+    uKeyPos: { value: new THREE.Vector3(-0.7, 2.8, 0.7) },
+    uBrightness: { value: 1.0 },
+    uOpacity: { value: 1.0 },
+    uDaylight: { value: 0.0 },
+    uTime: { value: 0.0 },
+  },
+  vertexShader: `
+    varying vec2 vUv; varying vec3 vWorldPos;
+    void main() { vUv = uv; vec4 wp = modelMatrix * vec4(position, 1.0); vWorldPos = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }
+  `,
+  fragmentShader: `
+    uniform sampler2D uTex; uniform float uSubpixelStrength; uniform vec2 uSubpixelGrid;
+    uniform vec3 uKeyPos; uniform float uBrightness; uniform float uOpacity; uniform float uDaylight; uniform float uTime;
+    varying vec2 vUv; varying vec3 vWorldPos;
+    vec3 srgbToLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+    float sdRoundBox(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
+    void main() {
+      vec2 p = (vUv - 0.5) * vec2(${CAPTURE_ASPECT.toFixed(3)}, 1.0);
+      float dEdge = sdRoundBox(p, vec2(${(CAPTURE_ASPECT * 0.5).toFixed(3)}, 0.5), 0.022);
+      float winMask = 1.0 - smoothstep(-0.0018, 0.0018, dEdge);
+      if (winMask < 0.002) discard;
+
+      vec3 raw = srgbToLinear(texture2D(uTex, vUv).rgb);
+
+      // Authentic macro RGB subpixel phosphor reveal (auto-fades via fwidth when camera pulls back)
+      vec2 cellUv = fract(vUv * uSubpixelGrid);
+      float gapY = smoothstep(0.05, 0.14, cellUv.y) * (1.0 - smoothstep(0.86, 0.95, cellUv.y));
+      float rBar = smoothstep(0.03, 0.09, cellUv.x) * (1.0 - smoothstep(0.25, 0.31, cellUv.x));
+      float gBar = smoothstep(0.36, 0.42, cellUv.x) * (1.0 - smoothstep(0.58, 0.64, cellUv.x));
+      float bBar = smoothstep(0.69, 0.75, cellUv.x) * (1.0 - smoothstep(0.91, 0.97, cellUv.x));
+      vec3 phosphor = (raw * 2.45 + vec3(0.006)) * vec3(rBar, gBar, bBar) * gapY;
+      vec2 pxRate = fwidth(vUv * uSubpixelGrid);
+      float spMix = uSubpixelStrength * (1.0 - smoothstep(0.22, 0.58, max(pxRate.x, pxRate.y)));
+      vec3 col = mix(raw, phosphor, spMix);
+
+      float rim = exp(-abs(dEdge) * 420.0) * mix(0.09, 0.04, uDaylight);
+      vec3 toLight = normalize(uKeyPos - vWorldPos);
+      vec3 toCam = normalize(cameraPosition - vWorldPos);
+      float spec = pow(max(0.0, normalize(toLight + toCam).y), 40.0) * 0.045 * (1.0 - spMix * 0.7);
+      float keyGrad = mix(0.78 + 0.28 * exp(-dot(vWorldPos.xz - vec2(-0.3, 0.1), vWorldPos.xz - vec2(-0.3, 0.1)) * 0.22), 1.0, uDaylight * 0.7);
+
+      if (uDaylight > 0.01) {
+        float gobo = vWorldPos.x * 1.15 + vWorldPos.z * 0.85 - uTime * 0.12;
+        float shade = mix(0.90, 1.04, smoothstep(-0.3, 0.4, sin(gobo * 2.2)));
+        col *= mix(1.0, shade, uDaylight);
+      }
+
+      col = col * keyGrad * uBrightness + vec3(0.86, 0.83, 0.82) * (rim + spec);
+      gl_FragColor = vec4(col, winMask * uOpacity);
+    }
+  `,
+  transparent: true,
+});
+const displayPlane = new THREE.Mesh(new THREE.PlaneGeometry(PLANE_W, PLANE_H), displayMat);
+displayPlane.rotation.x = -Math.PI / 2;
+displayPlane.position.set(0, 0.006, 0);
+scene.add(displayPlane);
+
+// ── 3. Optional Secondary Real Windows + 3D Parabolic Glowing Arcs ───────────
+// Populate BG_WINDOW_URLS with real captured pages from capture_web.mjs (never evict these!)
+const BG_WINDOW_URLS = [
+  // '/captures/pages/page_00.png',
+  // '/captures/pages/page_01.png',
+];
+
+const bgAppTextures = await Promise.all(BG_WINDOW_URLS.map(async (url) => {
+  const res = await fetch(url);
+  const bmp = await createImageBitmap(await res.blob(), { imageOrientation: 'flipY' });
+  const tex = new THREE.Texture(bmp);
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}));
+
+const CURSOR_SPAWNS = [];
+for (let b = 0; b < 4; b++) CURSOR_SPAWNS.push(9 * BAR + b * BEAT);
+for (let e = 0; e < 8; e++) CURSOR_SPAWNS.push(10 * BAR + e * (BEAT * 0.5));
+for (let s = 0; s < 32; s++) CURSOR_SPAWNS.push(11 * BAR + s * SIXTEENTH);
+CURSOR_SPAWNS.sort((a, b) => a - b);
+
+// [worldX, worldZ, scale, textureIdx, spawnIdx, accentHex]
+const BG_WINDOW_LAYOUT = [
+  [ 2.55, -0.35, 0.50, 0, 0, '#F5B88E'],
+  [-2.58,  0.25, 0.50, 1, 1, '#9CB8FF'],
+  [ 2.38, -1.48, 0.48, 0, 2, '#6EE7B7'],
+  [-2.42, -1.36, 0.48, 1, 3, '#C4B5FD'],
+  [ 0.12, -1.78, 0.48, 0, 4, '#F5B88E'],
+  [ 2.48,  1.12, 0.48, 1, 5, '#9CB8FF'],
+  [-2.50,  1.32, 0.48, 0, 6, '#6EE7B7'],
+  [-0.08,  1.82, 0.48, 1, 7, '#F5B88E'],
+];
+
+const bgAppGroup = new THREE.Group();
+bgAppGroup.visible = false;
+scene.add(bgAppGroup);
+
+const bgAppFrag = `
+  uniform sampler2D uTex; uniform float uTime; uniform float uPhase; uniform float uOpacity; uniform vec3 uAccent;
+  varying vec2 vUv;
+  vec3 srgbToLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+  float sdRoundBox(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
+  void main() {
+    vec2 p = (vUv - 0.5) * vec2(1.6, 1.0);
+    float d = sdRoundBox(p, vec2(0.79, 0.49), 0.032);
+    float mask = 1.0 - smoothstep(-0.003, 0.003, d);
+    vec3 col = srgbToLinear(texture2D(uTex, vUv).rgb) * 0.92;
+    float ang = atan(p.y, p.x);
+    float beam = 0.45 + 0.55 * sin(ang * 2.0 - uTime * 4.4 + uPhase);
+    float border = exp(-abs(d) * 185.0) * (0.50 + 0.55 * beam);
+    float halo   = exp(-max(0.0, d) * 44.0) * step(0.0, d) * (0.30 + 0.25 * beam);
+    vec3 outCol = col * mask + uAccent * (border * 1.05 + halo * 0.48);
+    float alpha = clamp(mask + halo * 0.7, 0.0, 1.0) * uOpacity;
+    if (alpha < 0.003) discard;
+    gl_FragColor = vec4(outCol, alpha);
+  }
+`;
+
+const bgAppMeshes = bgAppTextures.length > 0 ? BG_WINDOW_LAYOUT.map(([x, z, sc, appIdx, spawnIdx, hex], i) => {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTex: { value: bgAppTextures[appIdx % bgAppTextures.length] }, uTime: { value: 0 }, uPhase: { value: i * 1.1 }, uOpacity: { value: 0 }, uAccent: { value: new THREE.Color(hex) } },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: bgAppFrag, transparent: true, depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(PLANE_W * sc * 1.03, PLANE_H * sc * 1.03), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(x, 0.002 + i * 0.00015, z);
+  mesh.visible = false;
+  bgAppGroup.add(mesh);
+  return { mesh, mat, baseX: x, baseZ: z, spawnT: CURSOR_SPAWNS[spawnIdx] };
+}) : [];
+
+// 3D Parabolic Glowing Arcs launching from distinct sidebar/edge anchors (no center pinhole!)
+const arcGroup = new THREE.Group();
+arcGroup.visible = false;
+scene.add(arcGroup);
+
+const BEAT_RAD_PER_SEC = (2.0 * Math.PI * BPM / 60.0).toFixed(4);
+const arcFrag = `
+  uniform float uProgress; uniform float uTime; uniform float uPhase; uniform float uOpacity; uniform vec3 uColor;
+  varying vec2 vUv;
+  void main() {
+    if (vUv.x > uProgress) discard;
+    float head = exp(-pow((uProgress - vUv.x) * 16.0, 2.0)) * smoothstep(1.0, 0.84, uProgress);
+    float packet = pow(0.5 + 0.5 * sin((vUv.x * 9.5 - uTime * ${BEAT_RAD_PER_SEC}) + uPhase), 6.0);
+    float anchor = exp(-vUv.x * 26.0) * 0.65 + exp(-(1.0 - vUv.x) * 26.0) * 0.85 * smoothstep(0.92, 1.0, uProgress);
+    float endFade = smoothstep(0.0, 0.03, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
+    float core = pow(sin(vUv.y * 3.14159), 1.35);
+    float intensity = (0.34 + packet * 1.45 + head * 2.8 + anchor) * endFade;
+    vec3 col = mix(uColor, vec3(1.0, 0.98, 0.95), clamp(packet * 0.7 + head + anchor * 0.5, 0.0, 1.0)) * intensity * 1.75;
+    float alpha = clamp((0.26 + packet * 0.68 + head + anchor * 0.55) * endFade * core, 0.0, 1.0) * uOpacity;
+    if (alpha < 0.005) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const SOURCE_ROW_Z = [-0.58, -0.44, -0.30, -0.16, 0.02, 0.16, 0.34, 0.50];
+const arcItems = BG_WINDOW_LAYOUT.map(([x, z, sc, appIdx, spawnIdx, hex], i) => {
+  const rowZ = SOURCE_ROW_Z[i % SOURCE_ROW_Z.length];
+  const start = new THREE.Vector3(x < -1.1 ? -1.62 : -1.16, 0.022, rowZ);
+  const end   = new THREE.Vector3(x * 0.92, 0.018, z * 0.92);
+  const dist2d = Math.hypot(end.x - start.x, end.z - start.z);
+  const mid   = new THREE.Vector3(lerp(start.x, end.x, 0.48), 0.34 + dist2d * 0.19 + (i % 3) * 0.08, lerp(start.z, end.z, 0.50) + (i % 2 === 0 ? -0.14 : 0.14));
+  const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uProgress: { value: 0 }, uTime: { value: 0 }, uPhase: { value: i * 1.35 }, uOpacity: { value: 0 }, uColor: { value: new THREE.Color(hex) } },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: arcFrag, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 52, 0.0086, 8, false), mat);
+  mesh.visible = false;
+  arcGroup.add(mesh);
+  return { mesh, mat, spawnT: CURSOR_SPAWNS[spawnIdx] };
+});
+
+// ── 4. Pass 2: 48-Tap Per-Pixel Jittered Golden-Angle Bokeh + Halation + Grain
+const postScene = new THREE.Scene();
+const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const postMat = new THREE.ShaderMaterial({
+  uniforms: {
+    tColor: { value: sceneRT.texture }, tDepth: { value: depthTex },
+    uRes: { value: new THREE.Vector2(W, H) }, uNear: { value: NEAR }, uFar: { value: FAR },
+    uFocusDist: { value: 2.0 }, uFocusRange: { value: 0.9 }, uMaxBlur: { value: 11.0 },
+    uBloom: { value: 0.30 }, uExposure: { value: 1.15 }, uVignette: { value: 0.38 },
+    uGrain: { value: 0.021 }, uEndGlow: { value: 0.0 }, uTime: { value: 0.0 }, uFade: { value: 1.0 },
+  },
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tColor; uniform sampler2D tDepth; uniform vec2 uRes;
+    uniform float uNear; uniform float uFar; uniform float uFocusDist; uniform float uFocusRange;
+    uniform float uMaxBlur; uniform float uBloom; uniform float uExposure; uniform float uVignette;
+    uniform float uGrain; uniform float uEndGlow; uniform float uTime; uniform float uFade;
+    varying vec2 vUv;
+    float linearDepth(float d) { float z = d * 2.0 - 1.0; return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear)); }
+    float getCoC(vec2 uv) { return clamp((linearDepth(texture2D(tDepth, uv).r) - uFocusDist) / max(0.05, uFocusRange), -1.0, 1.0); }
+    float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+    vec3 filmicTone(vec3 x) { x *= uExposure; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+
+    void main() {
+      vec2 texel = 1.0 / uRes;
+      float centerCoC = getCoC(vUv);
+      float blurPx = abs(centerCoC) * uMaxBlur;
+
+      vec3 accum = texture2D(tColor, vUv).rgb;
+      float wSum = 1.0;
+      const int TAPS = 48;
+      const float GOLDEN = 2.39996323;
+      float jitter = hash12(gl_FragCoord.xy + fract(uTime * 11.17) * 71.0) * 6.2831853;
+      if (blurPx > 0.30) {
+        for (int i = 1; i <= TAPS; i++) {
+          float fi = float(i);
+          float r = sqrt((fi - 0.5) / float(TAPS)) * blurPx;
+          float ang = fi * GOLDEN + jitter;
+          vec2 suv = clamp(vUv + vec2(cos(ang), sin(ang)) * r * texel, vec2(0.001), vec2(0.999));
+          float sCoC = getCoC(suv);
+          float w = (sCoC < centerCoC) ? clamp(abs(sCoC) * 2.4, 0.12, 1.0) : 1.0;
+          vec3 sCol = texture2D(tColor, suv).rgb;
+          w *= (1.0 + smoothstep(0.45, 1.5, dot(sCol, vec3(0.299, 0.587, 0.114))) * 1.2);
+          accum += sCol * w; wSum += w;
+        }
+      }
+      vec3 col = accum / wSum;
+
+      // Dual-radius optical halation
+      vec3 bloom = vec3(0.0);
+      for (int i = 0; i < 12; i++) {
+        float ang = float(i) * 0.5235988;
+        vec3 b1 = max(vec3(0.0), texture2D(tColor, clamp(vUv + vec2(cos(ang), sin(ang)) * texel * 11.0, 0.0, 1.0)).rgb - vec3(0.36));
+        vec3 b2 = max(vec3(0.0), texture2D(tColor, clamp(vUv + vec2(cos(ang + 0.26), sin(ang + 0.26)) * texel * 26.0, 0.0, 1.0)).rgb - vec3(0.44));
+        bloom += b1 * 0.65 + b2 * 0.35;
+      }
+      col += (bloom / 12.0) * uBloom;
+
+      // Subtle warm twilight end-card aura
+      if (uEndGlow > 0.001) {
+        vec2 d = (vUv - vec2(0.5, 0.52)) * vec2(1.4, 1.0);
+        float aura = exp(-dot(d, d) * 4.5) * uEndGlow;
+        vec3 twilight = mix(vec3(0.26, 0.17, 0.34), vec3(0.72, 0.44, 0.36), smoothstep(0.62, 0.10, length(d)));
+        col += twilight * aura * 0.23;
+      }
+
+      col = pow(filmicTone(col), vec3(1.0 / 2.2));
+      float vig = 1.0 - smoothstep(0.38, 1.12, length((vUv - 0.5) * vec2(1.16, 1.0))) * uVignette;
+      col *= vig;
+      float g = (hash12(gl_FragCoord.xy + fract(uTime * 17.31) * 100.0) - 0.5) * uGrain;
+      gl_FragColor = vec4(clamp(col + vec3(g), 0.0, 1.0) * uFade, 1.0);
+    }
+  `,
+});
+postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+
+// ── Frame Capture Loader (flipY + bounded LRU cache) ─────────────────────────
+const bmpCache = new Map();
+let currentUrl = '';
+async function loadCapture(url) {
+  if (!url || url === currentUrl) return;
+  let bmp = bmpCache.get(url);
+  if (!bmp) {
+    const res = await fetch(url);
+    bmp = await createImageBitmap(await res.blob(), { imageOrientation: 'flipY' });
+    bmpCache.set(url, bmp);
+    if (bmpCache.size > 16) {
+      const k = bmpCache.keys().next().value;
+      const old = bmpCache.get(k); if (old?.close) old.close();
+      bmpCache.delete(k);
+    }
+  }
+  appTex.image = bmp; appTex.needsUpdate = true; currentUrl = url;
+}
+
+// ── Bar Landmarks (customize to match your score & captured sequences) ───────
+const T_B3  = 3.0 * BAR;
+const T_B9  = 9.0 * BAR;
+const T_B13 = 13.0 * BAR;
+const T_B18 = 18.0 * BAR;
+const T_B20 = 20.0 * BAR;
+const T_B21 = 21.0 * BAR;
+
+function getCaptureUrl(t) {
+  // Replace with your real 2x Retina PNG sequences (e.g. `/captures/01_hero/f-${pad4(fi)}.png`)
+  if (t < T_B18) return `/captures/01_hero/f-${pad4(Math.floor(t * 60) % 120)}.png`;
+  return `/captures/light.png`;
+}
+
+function setFilmCamera(fx, fz, dist, elevDeg, azimDeg, rollDeg, fovDeg) {
+  const elev = THREE.MathUtils.degToRad(elevDeg), azim = THREE.MathUtils.degToRad(azimDeg);
+  camera.fov = fovDeg; camera.updateProjectionMatrix();
+  camera.position.set(fx + dist * Math.cos(elev) * Math.sin(azim), dist * Math.sin(elev), fz + dist * Math.cos(elev) * Math.cos(azim));
+  camera.up.set(0, 1, 0); camera.lookAt(fx, 0.0, fz);
+  if (Math.abs(rollDeg) > 0.001) camera.rotateZ(THREE.MathUtils.degToRad(rollDeg));
+  return dist;
+}
+
+const elSilence = document.getElementById('silence-word');
+const elEnd = document.getElementById('endcard');
+const elEndStroke = document.getElementById('end-stroke');
+const elEndTitle = document.getElementById('end-title');
+const elEndSub = document.getElementById('end-sub');
+
+// ── Per-Frame Deterministic Render Hook (called by render.mjs) ───────────────
+window.__renderFrame = async (f) => {
+  const t = f / FPS;
+  await loadCapture(getCaptureUrl(t));
+
+  const dropImpulse = beatHit(t, T_B3, 6.0) + beatHit(t, T_B9, 6.5) + beatHit(t, T_B13, 5.5) + beatHit(t, T_B18, 6.5);
+  const inBar = t % BAR;
+  const snareBreath = (t >= T_B3 && t < T_B18) ? (beatHit(inBar, BEAT, 12.0) + beatHit(inBar, 3 * BEAT, 12.0)) * 0.45 : 0;
+
+  let fx = 0, fz = 0, dist = 2.6, elev = 42, azim = -20, roll = -8, fov = 32;
+  let focusDistOverride = null;
+  let focusRange = 0.85, maxBlur = 11.0, bloom = 0.28, exposure = 1.15, vignette = 0.38, fade = 1.0;
+  let subpixelStrength = 0.0, daylight = 0.0, winBrightness = 1.0, winOpacity = 1.0, endGlow = 0.0;
+
+  bgAppGroup.visible = false;
+  arcGroup.visible = false;
+  displayPlane.visible = true;
+  elSilence.style.opacity = '0';
+  elEnd.style.opacity = '0';
+
+  if (t < T_B3) {
+    // Shot 1: Tight macro push-in with RGB subpixel reveal
+    const p = range(t, 0, T_B3);
+    dist = lerp(1.25, 1.75, easeInOutCubic(p));
+    elev = lerp(78, 34, p); azim = lerp(-8, -16, p); roll = lerp(-3, -5, p); fov = 29;
+    focusRange = 0.45; maxBlur = 11.0; bloom = 0.36; subpixelStrength = 0.30;
+    fade = smooth(range(t, 0.0, 0.32));
+  } else if (t < T_B9) {
+    // Shot 2: Low anamorphic track on the Bar 3 drop
+    const p = range(t, T_B3, T_B9);
+    fx = lerp(0.15, 0.35, p); fz = lerp(-0.14, 0.14, p);
+    dist = lerp(1.80, 2.15, p); elev = lerp(28, 36, p); azim = lerp(-32, 16, p); roll = lerp(-11, 5, p); fov = 30;
+    focusRange = 0.56; maxBlur = 12.0; bloom = 0.34;
+  } else if (t < T_B13) {
+    // Shot 3: Rising crane climax with background windows & 3D parabolic arcs
+    const p = range(t, T_B9, T_B13);
+    bgAppGroup.visible = bgAppMeshes.length > 0;
+    arcGroup.visible = true;
+    bgAppMeshes.forEach((item) => {
+      if (t < item.spawnT) { item.mesh.visible = false; return; }
+      item.mesh.visible = true;
+      const enter = easeOutCubic(range(t - item.spawnT, 0, 0.30));
+      item.mat.uniforms.uTime.value = t;
+      item.mat.uniforms.uOpacity.value = enter * 0.96;
+      item.mesh.scale.setScalar(lerp(0.90, 1.0, enter));
+    });
+    arcItems.forEach((arc) => {
+      if (t < arc.spawnT - 0.14) { arc.mesh.visible = false; return; }
+      arc.mesh.visible = true;
+      arc.mat.uniforms.uProgress.value = easeOutExpo(range(t, arc.spawnT - 0.14, arc.spawnT + 0.18));
+      arc.mat.uniforms.uTime.value = t;
+      arc.mat.uniforms.uOpacity.value = smooth(range(t, arc.spawnT - 0.14, arc.spawnT)) * 0.94;
+    });
+    dist = lerp(2.25, 4.35, easeInOutCubic(p));
+    elev = lerp(35, 60, easeInOutCubic(p)); azim = lerp(-20, 12, p); roll = lerp(-8, 3, p); fov = 35;
+    focusRange = lerp(0.76, 1.68, p); maxBlur = lerp(10.5, 6.8, p); bloom = 0.38 + 0.14 * p;
+  } else if (t < T_B18) {
+    // Shot 4: Overhead reveal & spatial glide
+    const p = range(t, T_B13, T_B18);
+    dist = lerp(3.0, 2.35, easeOutCubic(p)); elev = lerp(70, 42, p); azim = lerp(12, -16, p); roll = lerp(4, -5, p); fov = 32;
+    focusRange = 0.95; maxBlur = 9.0; bloom = 0.34;
+  } else if (t < T_B20) {
+    // Shot 5: Sunlit gallery Light Mode flash -> smooth twilight cool-down
+    const p = range(t, T_B18, T_B20);
+    const dimOut = easeInOutCubic(range(t, T_B18 + BAR * 1.12, T_B20));
+    daylight = 1.0 - dimOut; winOpacity = 1.0 - dimOut;
+    dist = lerp(2.82, 2.52, easeOutCubic(p)) + dimOut * 0.55;
+    elev = lerp(52, 46, p); azim = lerp(16, 2, p); roll = lerp(5, 0, p); fov = 32;
+    bloom = lerp(0.12, 0.25, dimOut); exposure = lerp(1.04, 1.12, dimOut); vignette = lerp(0.16, 0.40, dimOut);
+  } else if (t < T_B21) {
+    // Quiet pause line
+    displayPlane.visible = false; winOpacity = 0.0;
+    const wA = smooth(range(t, T_B20 + 0.12, T_B20 + 0.55)) * (1.0 - smooth(range(t, T_B21 - 0.42, T_B21 - 0.04)));
+    elSilence.style.opacity = wA.toFixed(3);
+  } else {
+    // Unhurried twilight brand end card
+    displayPlane.visible = false; winOpacity = 0.0;
+    const exhale = 1.0 - easeInOutCubic(range(t, 38.80, 40.00));
+    endGlow = smooth(range(t, T_B21, T_B21 + 1.15)) * exhale;
+    elEnd.style.opacity = (smooth(range(t, T_B21 + 0.05, T_B21 + 0.55)) * exhale).toFixed(3);
+    const draw = easeOutCubic(range(t, T_B21 + 0.05, T_B21 + 1.65));
+    elEndStroke.setAttribute('stroke-dashoffset', String(Math.round(STROKE_LEN * (1.0 - draw))));
+    const titleIn = easeOutCubic(range(t, T_B21 + 0.95, T_B21 + 1.85));
+    elEndTitle.style.opacity = titleIn.toFixed(3);
+    elEndTitle.style.transform = `translateY(${((1 - titleIn) * 12).toFixed(1)}px)`;
+    const subIn = easeOutCubic(range(t, T_B21 + 1.35, T_B21 + 2.25));
+    elEndSub.style.opacity = subIn.toFixed(3);
+    elEndSub.style.transform = `translateY(${((1 - subIn) * 8).toFixed(1)}px)`;
+    fade = exhale;
+  }
+
+  dist -= (dropImpulse * 0.065 + snareBreath * 0.018);
+  bloom += (dropImpulse * 0.10 + snareBreath * 0.035);
+
+  const camDist = setFilmCamera(fx, fz, dist, elev, azim, roll, fov);
+  scene.background.copy(new THREE.Color(0x030305).lerp(new THREE.Color(0xC8C4BC), daylight));
+
+  surfaceMat.uniforms.uWindowAlpha.value = displayPlane.visible ? winOpacity : 0.0;
+  surfaceMat.uniforms.uLightBoost.value = displayPlane.visible ? 1.0 : 0.34;
+  surfaceMat.uniforms.uDaylight.value = daylight; surfaceMat.uniforms.uTime.value = t;
+
+  displayMat.uniforms.uSubpixelStrength.value = subpixelStrength;
+  displayMat.uniforms.uBrightness.value = winBrightness;
+  displayMat.uniforms.uOpacity.value = winOpacity;
+  displayMat.uniforms.uDaylight.value = daylight; displayMat.uniforms.uTime.value = t;
+
+  postMat.uniforms.uFocusDist.value = focusDistOverride !== null ? focusDistOverride : camDist;
+  postMat.uniforms.uFocusRange.value = focusRange; postMat.uniforms.uMaxBlur.value = maxBlur;
+  postMat.uniforms.uBloom.value = bloom; postMat.uniforms.uExposure.value = exposure;
+  postMat.uniforms.uVignette.value = vignette; postMat.uniforms.uEndGlow.value = endGlow;
+  postMat.uniforms.uTime.value = t; postMat.uniforms.uFade.value = fade;
+
+  renderer.setRenderTarget(sceneRT);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  renderer.render(postScene, postCam);
+  return true;
+};
+
+window.__ready = true;
+</script>
+</body>
+</html>

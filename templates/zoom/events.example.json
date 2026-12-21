@@ -1,0 +1,22 @@
+{
+  "w": 1040.0,
+  "h": 640.0,
+  "total": 240,
+  "backdrop": "dark",
+  "traffic_lights": true,
+  "draw_cursor": true,
+  "loop_fade": 0,
+  "zoom_keyframes": [
+    { "frame": 0,   "scale": 1.00, "fx": 1280.0, "fy": 720.0,  "omega": 6.0 },
+    { "frame": 20,  "scale": 1.52, "fx": 980.0,  "fy": 1020.0, "omega": 5.6 },
+    { "frame": 165, "scale": 1.00, "fx": 1280.0, "fy": 720.0,  "omega": 8.5 }
+  ],
+  "clicks": [38, 124],
+  "releases": [41, 127],
+  "keys": [82],
+  "undos": [],
+  "lands": [162],
+  "frames": [
+    [520.0, 320.0, 0]
+  ]
+}
