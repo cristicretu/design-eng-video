@@ -17,7 +17,20 @@ description: >-
 
 Produce crisp, 60 fps, X-ready (`H.264 High`, `yuv420p`, `bt709` `tv` range, `+faststart`, `48 kHz` stereo AAC) product shots directly from your real app — zero After Effects, zero fake MacBook hardware bezels, zero stock trailer music, zero leaked personal data.
 
-## Choose Your Shot Mode
+## Composable Shot Matrix (Mix Any Combination)
+
+Every axis is configurable via `events.json` (Swift compositors) or `studio.html` (WebGL2 cinema):
+
+| Axis | Supported Options |
+| :--- | :--- |
+| **Devices** (`device`) | `mac_window` (frameless + optional macOS traffic lights), `browser`, `iphone` (titanium 16 Pro w/ Dynamic Island + side buttons), `ipad` (landscape bezel), `none` (isolated component) |
+| **Cursors & Touch** (`cursor_style` / `touch_style`) | `mac_arrow`, `mac_hand`, `ibeam`, `dot`, per-frame cursor switching (`[x, y, down, styleIdx]`), `touch` (`tap` ripple, `drag`/`swipe` frosted puck, `hold` radial arc, `pinch` dual pucks), `none` |
+| **Backgrounds** (`backdrop`) | `white` (`#FFFFFF`), `paper` (`#F5F5F4`), `obsidian` (`#0B0C0E`), `studio_dark` (dithered ambient orbs), `studio_light`, `mesh` (editorial warm/cool gradient) |
+| **Camera & Zoom** (`camera_mode`) | `fixed` (`1.0×` locked tripod), `spring_zoom` (critically-damped Screen Studio zoom), `follow_cursor` (smooth spring pointer tracking), `pan_device` (vertical/horizontal glide along an iPhone/iPad), `cinema_3d` (WebGL2 overhead macro, anamorphic track, rack focus, crane) |
+| **Motion & Optics** (`motion_blur` / `camera_angle`) | `motion_blur: true/false` (180° velocity-coupled cursor & swipe trails), `camera_angle` (subtle dynamic roll/tilt or flat 0°), 48-tap golden-angle bokeh DOF, macro RGB subpixels, sweeping gobo window light, 35mm film grain |
+| **Loops & Audio** | `loop_fade: 0` (`0`-pixel verified cyclical state machine) or `14..18` soft crossfade; close-mic MacBook (`Force Touch`, scissor keys, `⌘Z`) & iPhone (`glass tap`, `swipe`, `Taptic`) foley |
+
+## Choose Your Renderer Template
 
 Pick **one** mode per short X clip (4–14 s), or combine modes for a launch film:
 

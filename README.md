@@ -6,6 +6,19 @@ An open-source Agent Skill for turning real web or desktop apps into studio-grad
 
 Works with **Claude Code**, **Codex**, **Cursor**, **Antigravity**, and any tool supporting the Agent Skills (`SKILL.md`) format.
 
+## Composable Controls
+
+Mix and match any combination in `events.json` or prompt your agent directly:
+
+| Axis | Options |
+| :--- | :--- |
+| **Devices** | `iphone` (titanium 16 Pro + Dynamic Island), `ipad`, `mac_window` (exact macOS traffic lights), `browser`, `none` (isolated component) |
+| **Cursors & Touch** | `mac_arrow`, `mac_hand`, `ibeam`, `dot`, per-frame cursor swaps, iOS multi-touch (`tap` ripple, `drag`/`swipe` puck, `hold` ring, `pinch` dual pucks), `none` |
+| **Backgrounds** | `white` (`#FFFFFF`), `paper` (`#F5F5F4`), `obsidian`, `studio_dark` (LCG-dithered), `studio_light`, `mesh` |
+| **Camera & Zoom** | `fixed` (locked `1.0×`), `spring_zoom` (critically-damped auto-zoom), `follow_cursor`, `pan_device` (vertical iPhone glide), `cinema_3d` (macro bokeh, rack focus, crane, sunlit gobo) |
+| **Optics & Motion** | `motion_blur` (`true`/`false` 180° cursor & swipe trails), `camera_angle` (flat `0°` or dynamic tilt), 48-tap bokeh DOF, macro RGB subpixels, gobo shadows, 35mm grain |
+| **Audio & Loops** | Force Touch clicks, scissor keys, iPhone glass taps & swipes, Taptic ticks (`-15 dBFS`); `0`-pixel verified cyclical loops or crossfade tails |
+
 ## Five Shot Modes
 
 1. **Macro Camera Focus (`cinema`)** — Three.js WebGL2 48-tap golden-angle optical bokeh DOF, rack-focus pulls, macro RGB subpixel phosphor reveal, halation, sunlit gobo light, and 35mm grain. Makes a flat capture look filmed on a 50mm prime pointed at a real display.

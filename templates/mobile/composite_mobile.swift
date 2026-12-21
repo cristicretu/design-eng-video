@@ -37,11 +37,15 @@ struct TouchPoint: Decodable {
 }
 
 struct MobileEvents: Decodable {
-    let w: Double           // logical screen width (default 393)
-    let h: Double           // logical screen height (default 852)
+    let w: Double           // logical screen width (default 393 for iPhone, 1024 for iPad)
+    let h: Double           // logical screen height (default 852 for iPhone, 768 for iPad)
     let total: Int
-    let backdrop: String?   // "light" (#F6F6F5, default) | "white" (#FFFFFF) | "dark" (#0B0C0E)
-    let device: String?     // "iphone" (default) | "none" (frameless mobile card)
+    let backdrop: String?   // "paper"/"light" (#F5F5F4, default) | "white" (#FFFFFF) | "dark"/"obsidian" | "mesh"
+    let device: String?     // "iphone" (default) | "ipad" | "none"
+    let touch_style: String? // "frosted" (default) | "minimal_dot" | "ring" | "none"
+    let camera_mode: String? // "pan_device" (default) | "fixed"
+    let motion_blur: Bool?  // subtle trailing touch glide blur on fast swipes
+    let camera_angle: Double? // optional subtle roll angle in degrees
     let dynamic_island: Bool?
     let loop_fade: Int?
     let cam_keyframes: [CamKeyframe]?
@@ -146,18 +150,24 @@ func drawTouchPuck(_ ctx: CGContext, center pt: CGPoint, alpha: CGFloat, press: 
 let eventsData = try Data(contentsOf: URL(fileURLWithPath: eventsPath))
 let ev = try JSONDecoder().decode(MobileEvents.self, from: eventsData)
 let total = ev.total
-let bgMode = ev.backdrop ?? "light"
-let showPhone = (ev.device ?? "iphone") == "iphone"
-let showIsland = ev.dynamic_island ?? true
+let bgMode = ev.backdrop ?? "paper"
+let devMode = ev.device ?? "iphone"
+let showPhone = devMode == "iphone" || devMode == "ipad"
+let isIpad = devMode == "ipad"
+let showIsland = (ev.dynamic_island ?? true) && !isIpad
+let touchStyle = ev.touch_style ?? "frosted"
+let camMode = ev.camera_mode ?? "pan_device"
+let useMotionBlur = ev.motion_blur ?? true
+let baseAngle = ev.camera_angle ?? 0.0
 let loopFade = max(0, min(total / 4, ev.loop_fade ?? 0))
 
-// Base phone screen geometry at scale = 1.0 (tall & crisp inside 2560x1440)
-let screenH: CGFloat = 1200.0
+// Base device screen geometry at scale = 1.0
+let screenH: CGFloat = isIpad ? 1140.0 : 1200.0
 let screenW: CGFloat = screenH * CGFloat(ev.w / ev.h)
-let bezel: CGFloat = 24.0
+let bezel: CGFloat = isIpad ? 36.0 : 24.0
 let outerW: CGFloat = screenW + bezel * 2
 let outerH: CGFloat = screenH + bezel * 2
-let screenR: CGFloat = 78.0
+let screenR: CGFloat = isIpad ? 34.0 : 78.0
 let outerR: CGFloat = screenR + bezel * 0.92
 let screenX: CGFloat = (CGFloat(OUT_W) - screenW) * 0.5
 let screenY: CGFloat = (CGFloat(OUT_H) - screenH) * 0.5
@@ -319,9 +329,12 @@ func drawFrame(into c: CGContext, idx i: Int) {
     drawBackdrop(c)
 
     let cam = camFrames[i]
-    let sc = CGFloat(cam.scale)
+    let sc = camMode == "fixed" ? CGFloat(1.0) : CGFloat(cam.scale)
+    let pxOff = camMode == "fixed" ? CGFloat(0.0) : CGFloat(cam.panX)
+    let pyOff = camMode == "fixed" ? CGFloat(0.0) : CGFloat(cam.panY)
     c.saveGState()
-    c.translateBy(x: CGFloat(OUT_W) * 0.5 + CGFloat(cam.panX), y: CGFloat(OUT_H) * 0.5 + CGFloat(cam.panY))
+    c.translateBy(x: CGFloat(OUT_W) * 0.5 + pxOff, y: CGFloat(OUT_H) * 0.5 + pyOff)
+    if abs(baseAngle) > 0.001 { c.rotate(by: CGFloat(baseAngle * .pi / 180.0)) }
     c.scaleBy(x: sc, y: sc)
     c.translateBy(x: -CGFloat(OUT_W) * 0.5, y: -CGFloat(OUT_H) * 0.5)
 
@@ -332,7 +345,7 @@ func drawFrame(into c: CGContext, idx i: Int) {
     }
 
     // Draw touch puck(s) inside device coordinate space so they track 1:1 with the screen!
-    if let touches = ev.touches, i < touches.count {
+    if touchStyle != "none", let touches = ev.touches, i < touches.count {
         let tp = touches[i]
         let kind = tp.kind ?? "tap"
         let baseX = showPhone ? screenX : 0
@@ -340,6 +353,16 @@ func drawFrame(into c: CGContext, idx i: Int) {
         let scaleX = showPhone ? sx : (Double(OUT_W) / ev.w)
         let scaleY = showPhone ? sy : (Double(OUT_H) / ev.h)
         let pt1 = CGPoint(x: baseX + CGFloat(tp.x * scaleX), y: baseY + CGFloat(tp.y * scaleY))
+        if useMotionBlur && i > 0 && touches[i - 1].down > 0.5 && tp.down > 0.5 {
+            let prev = touches[i - 1]
+            let dx = CGFloat((tp.x - prev.x) * scaleX)
+            let dy = CGFloat((tp.y - prev.y) * scaleY)
+            if hypot(dx, dy) > 8.0 {
+                let trail = CGPoint(x: pt1.x - dx * 0.45, y: pt1.y - dy * 0.45)
+                drawTouchPuck(c, center: trail, alpha: CGFloat(touchAlpha[i] * 0.28), press: CGFloat(touchPress[i]),
+                              kind: kind, holdProg: 0, ripple: 0)
+            }
+        }
         drawTouchPuck(c, center: pt1, alpha: CGFloat(touchAlpha[i]), press: CGFloat(touchPress[i]),
                       kind: kind, holdProg: CGFloat(tp.progress ?? 0), ripple: CGFloat(tapRipple[i]))
         if let x2 = tp.x2, let y2 = tp.y2 {
